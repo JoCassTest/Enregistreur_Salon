@@ -1,7 +1,7 @@
 // Service worker : app utilisable hors connexion + en-têtes d'isolation (calcul multi-cœurs pour Whisper).
-const CACHE = 'salon-v1';
+const CACHE = 'salon-v2';
 const SHELL = [
-  './', 'index.html', 'styles.css', 'app.js', 'db.js', 'questions.js', 'worker.js', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'db.js', 'questions.js', 'trends.js', 'worker.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png',
   'vendor/transformers.min.js', 'vendor/ort-wasm-simd-threaded.jsep.mjs', 'vendor/ort-wasm-simd-threaded.jsep.wasm',
 ];

@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { DEFAULT_CATEGORIES } from './questions.js';
+import { TRENDS } from './trends.js';
 
 // ---------- Utilitaires ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -74,6 +75,7 @@ async function route() {
   if (view === 'rec') return viewRec(id);
   if (view === 'stand') return viewStand(id);
   if (view === 'settings') return viewSettings();
+  if (view === 'trends') return viewTrends();
   return viewHome();
 }
 
@@ -93,13 +95,13 @@ async function viewHome() {
     <a class="btn accent block" href="#/new" style="font-size:18px;min-height:56px">＋ Nouveau stand</a>
     <div class="row between" style="margin:16px 0 8px">
       <h1 style="margin:0">Stands (${stands.length})</h1>
-      <a class="btn secondary" href="#/settings">⚙️ Réglages</a>
+      <div class="row"><a class="btn secondary" href="#/trends">📈 Tendances</a><a class="btn secondary" href="#/settings">⚙️</a></div>
     </div>
     ${todo ? `<button id="all" class="block" style="margin-bottom:12px">📝 Transcrire les ${todo} stand(s) en attente</button>` : ''}
     ${stands.length ? stands.map((s) => `
       <a class="card standitem" href="#/stand/${s.id}">
         <div class="row between"><span class="name">${esc(s.name)}</span>${statusBadge(s)}</div>
-        <div class="muted small">${esc(s.categoryEmoji || '')} ${esc(s.categoryLabel)} · ${fmtDate(s.createdAt)}${s.duration ? ' · ' + fmt(s.duration) : ''}${s.contact ? ' · ' + esc(s.contact) : ''}</div>
+        <div class="muted small">${esc(s.categoryEmoji || '')} ${esc(s.categoryLabel)} · ${fmtDate(s.createdAt)}${s.duration ? ' · ' + fmt(s.duration) : ''}${s.contact ? ' · ' + esc(s.contact) : ''}${trendEmojis(s)}</div>
       </a>`).join('') : `<div class="card empty muted">Aucun stand pour l'instant.<br>Touchez « Nouveau stand » pour commencer.</div>`}
     ${stands.length ? `
       <h2>Exporter</h2>
@@ -375,6 +377,11 @@ async function viewStand(id) {
         <textarea data-a="${i}" placeholder="${s.status === 'transcribed' ? 'Pas de réponse détectée' : 'Rempli automatiquement après transcription (modifiable)'}">${esc(s.answers?.[i] || '')}</textarea>
       </div>`).join('')}
 
+    <h2>Tendances illustrées</h2>
+    <div class="chips" id="tchips">
+      ${TRENDS.map((t) => `<button class="chip ${(s.trends || []).includes(t.id) ? 'on' : ''}" data-trend="${t.id}">${t.emoji} ${esc(t.title)}</button>`).join('')}
+    </div>
+
     <h2>Notes</h2>
     <textarea id="notes" placeholder="Vos notes">${esc(s.notes)}</textarea>
 
@@ -399,6 +406,12 @@ async function viewStand(id) {
   const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(() => db.saveStand(s), 500); };
   app.querySelectorAll('[data-a]').forEach((t) => t.addEventListener('input', () => { s.answers[+t.dataset.a] = t.value; saveSoon(); }));
   $('#notes').addEventListener('input', (e) => { s.notes = e.target.value; saveSoon(); });
+  $('#tchips').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const set = new Set(s.trends || []);
+    set.has(b.dataset.trend) ? set.delete(b.dataset.trend) : set.add(b.dataset.trend);
+    s.trends = [...set]; b.classList.toggle('on'); db.saveStand(s);
+  });
   $('#tr')?.addEventListener('click', async () => {
     if (s.status === 'transcribed' && !confirm('Relancer la transcription ? Les réponses modifiées à la main seront remplacées.')) return;
     $('#tr').disabled = true;
@@ -567,6 +580,7 @@ function standMarkdown(s) {
   s.questions.forEach((q, i) => {
     md += `### Q${i + 1}. ${q.short}\n*${q.text}*\n\n${(s.answers?.[i] || '_(pas de réponse)_').trim()}\n\n`;
   });
+  if (s.trends?.length) md += `**Tendances illustrées :** ${trendTitles(s).join(' · ')}\n\n`;
   if (s.notes) md += `### Notes\n${s.notes}\n\n`;
   if (s.transcript) md += `<details><summary>Transcript complet</summary>\n\n${s.transcript}\n\n</details>\n\n`;
   return md;
@@ -574,16 +588,16 @@ function standMarkdown(s) {
 
 function exportMarkdown(stands) {
   const sorted = [...stands].sort((a, b) => a.createdAt - b.createdAt);
-  const md = `# Compte rendu du salon\n\n_${sorted.length} stands · export du ${fmtDate(Date.now())}_\n\n` + sorted.map(standMarkdown).join('\n---\n\n');
+  const md = `# Compte rendu du salon\n\n_${sorted.length} stands · export du ${fmtDate(Date.now())}_\n\n` + trendsMarkdown(sorted) + '\n---\n\n# Fiches stands\n\n' + sorted.map(standMarkdown).join('\n---\n\n');
   shareText('compte-rendu-salon.md', md);
 }
 
 function exportCSV(stands) {
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['Stand', 'Catégorie', 'Interlocuteur', 'Date', 'Durée', ...[1, 2, 3, 4, 5].flatMap((n) => [`Q${n}`, `Réponse ${n}`]), 'Notes']];
+  const rows = [['Stand', 'Catégorie', 'Interlocuteur', 'Date', 'Durée', ...[1, 2, 3, 4, 5].flatMap((n) => [`Q${n}`, `Réponse ${n}`]), 'Tendances', 'Notes']];
   for (const s of [...stands].sort((a, b) => a.createdAt - b.createdAt)) {
     rows.push([s.name, s.categoryLabel, s.contact, fmtDate(s.createdAt), fmt(s.duration),
-      ...s.questions.flatMap((x, i) => [x.short, s.answers?.[i] || '']), s.notes]);
+      ...s.questions.flatMap((x, i) => [x.short, s.answers?.[i] || '']), trendTitles(s).join(', '), s.notes]);
   }
   const csv = '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'salon-stands.csv');
@@ -602,6 +616,70 @@ function download(blob, filename) {
   a.href = URL.createObjectURL(blob); a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// ---------- Tendances ----------
+const trendNotes = {
+  get: () => JSON.parse(localStorage.getItem('trendNotes') || '{}'),
+  set: (id, text) => { const n = trendNotes.get(); n[id] = text; localStorage.setItem('trendNotes', JSON.stringify(n)); },
+};
+const trendTitles = (s) => TRENDS.filter((t) => (s.trends || []).includes(t.id)).map((t) => t.title);
+const trendEmojis = (s) => {
+  const e = TRENDS.filter((t) => (s.trends || []).includes(t.id)).map((t) => t.emoji).join('');
+  return e ? ' · ' + e : '';
+};
+
+async function viewTrends() {
+  const stands = (await db.allStands()).sort((a, b) => a.createdAt - b.createdAt);
+  const notes = trendNotes.get();
+  const covered = TRENDS.filter((t) => (notes[t.id] || '').trim() || stands.some((s) => (s.trends || []).includes(t.id))).length;
+  app.innerHTML = `
+    <a href="#/" class="small">← Tous les stands</a>
+    <h1 style="margin-top:6px">Les 7 tendances du salon</h1>
+    <div class="row between small muted" style="margin-bottom:6px"><span>${covered} / 7 tendances illustrées</span><button class="link" id="exp">📄 Exporter</button></div>
+    <div class="progress" style="margin-bottom:16px"><div style="width:${(covered / 7) * 100}%"></div></div>
+    ${TRENDS.map((t, i) => {
+      const linked = stands.filter((s) => (s.trends || []).includes(t.id));
+      const others = stands.filter((s) => !(s.trends || []).includes(t.id));
+      return `
+      <div class="card trend" data-id="${t.id}">
+        <div class="trendhead"><span class="tnum">${i + 1}</span><div><div class="ttitle">${t.emoji} ${esc(t.title)}</div>
+          <div class="small muted">À repérer : ${esc(t.hint)}</div></div></div>
+        <div class="chips" style="margin:10px 0">
+          ${linked.map((s) => `<span class="chip on"><a href="#/stand/${s.id}">${esc(s.name)}</a><button class="x" data-unlink="${s.id}" aria-label="Retirer">×</button></span>`).join('')}
+          ${others.length ? `<select class="link-stand"><option value="">＋ Relier un stand…</option>${others.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>` : ''}
+        </div>
+        <textarea data-notes="${t.id}" placeholder="Exemples vus, chiffres, citations, signaux faibles…">${esc(notes[t.id] || '')}</textarea>
+      </div>`;
+    }).join('')}
+  `;
+  const byId = Object.fromEntries(stands.map((s) => [s.id, s]));
+  const toggle = async (sid, tid, on) => {
+    const s = byId[sid]; const set = new Set(s.trends || []);
+    on ? set.add(tid) : set.delete(tid); s.trends = [...set];
+    await db.saveStand(s); const y = scrollY; await viewTrends(); scrollTo(0, y);
+  };
+  app.querySelectorAll('.link-stand').forEach((sel) => sel.addEventListener('change', () => {
+    if (sel.value) toggle(sel.value, sel.closest('.trend').dataset.id, true);
+  }));
+  app.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.unlink, b.closest('.trend').dataset.id, false)));
+  const timers = {};
+  app.querySelectorAll('[data-notes]').forEach((ta) => ta.addEventListener('input', () => {
+    clearTimeout(timers[ta.dataset.notes]);
+    timers[ta.dataset.notes] = setTimeout(() => trendNotes.set(ta.dataset.notes, ta.value), 300);
+  }));
+  $('#exp').addEventListener('click', () => shareText('tendances-salon.md', `# Les 7 tendances du salon\n\n${trendsMarkdown(stands)}`));
+}
+
+function trendsMarkdown(stands) {
+  const notes = trendNotes.get();
+  return '## Les 7 tendances\n\n' + TRENDS.map((t, i) => {
+    const linked = stands.filter((s) => (s.trends || []).includes(t.id)).map((s) => s.name);
+    let md = `### ${i + 1}. ${t.title}\n`;
+    md += `**Stands qui l'illustrent :** ${linked.length ? linked.join(', ') : '_aucun_'}\n\n`;
+    md += `${(notes[t.id] || '').trim() || '_(pas de notes)_'}\n\n`;
+    return md;
+  }).join('');
 }
 
 // ---------- Réglages ----------
